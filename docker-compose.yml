@@ -1,0 +1,42 @@
+
+services:
+
+  frontend:
+    build:
+      context: ./services/frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - api-gateway
+    networks:
+      - frontend-network
+
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+    environment:
+      ORDER_SERVICE_URL: http://order-service:5000
+      INVENTORY_SERVICE_URL: http://inventory-service:5000
+    depends_on:
+      - order-service
+      - inventory-service
+    networks:
+      - frontend-network
+      - backend-network
+
+  order-service:
+    build:
+      context: ./services/order-service
+    networks:
+      - backend-network
+
+  inventory-service:
+    build:
+      context: ./services/inventory-service
+    networks:
+      - backend-network
+
+networks:
+  frontend-network:
+  backend-network:
+    internal: true

@@ -1,0 +1,82 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Cloud Order Platform</title>
+    <style>
+        body {
+            font-family: Arial;
+            max-width: 850px;
+            margin: 40px auto;
+            background: #f4f6f9;
+            padding: 20px;
+        }
+        section {
+            background: white;
+            padding: 20px;
+            margin-bottom: 20px;
+            border-radius: 8px;
+        }
+        button {
+            padding: 10px 15px;
+            cursor: pointer;
+        }
+        input {
+            padding: 10px;
+            margin: 5px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Cloud-Native Order Platform</h1>
+
+    <section>
+        <h2>Inventory</h2>
+        <button onclick="loadInventory()">Load Inventory</button>
+        <pre id="inventory"></pre>
+    </section>
+
+    <section>
+        <h2>Create Order</h2>
+        <input id="product" placeholder="Product name">
+        <input id="quantity" type="number" value="1" min="1">
+        <button onclick="createOrder()">Create Order</button>
+        <pre id="result"></pre>
+    </section>
+
+    <section>
+        <h2>All Orders</h2>
+        <button onclick="loadOrders()">Load Orders</button>
+        <pre id="orders"></pre>
+    </section>
+
+<script>
+async function loadInventory() {
+    const response = await fetch("/api/inventory");
+    document.getElementById("inventory").textContent =
+        JSON.stringify(await response.json(), null, 2);
+}
+
+async function createOrder() {
+    const response = await fetch("/api/orders", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+            product: document.getElementById("product").value,
+            quantity: Number(document.getElementById("quantity").value)
+        })
+    });
+
+    document.getElementById("result").textContent =
+        JSON.stringify(await response.json(), null, 2);
+}
+
+async function loadOrders() {
+    const response = await fetch("/api/orders");
+    document.getElementById("orders").textContent =
+        JSON.stringify(await response.json(), null, 2);
+}
+</script>
+</body>
+</html>
+
