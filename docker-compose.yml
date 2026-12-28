@@ -4,39 +4,180 @@ services:
   frontend:
     build:
       context: ./services/frontend
+
     ports:
       - "8080:80"
+
     depends_on:
-      - api-gateway
+      api-gateway:
+        condition: service_healthy
+
     networks:
       - frontend-network
+
+    restart: unless-stopped
+    init: true
+    cpus: "0.50"
+    mem_limit: 128m
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   api-gateway:
     build:
       context: ./services/api-gateway
+
     environment:
       ORDER_SERVICE_URL: http://order-service:5000
       INVENTORY_SERVICE_URL: http://inventory-service:5000
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+
     depends_on:
-      - order-service
-      - inventory-service
+      order-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
     networks:
       - frontend-network
       - backend-network
 
+    restart: unless-stopped
+    init: true
+    cpus: "0.50"
+    mem_limit: 256m
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
   order-service:
     build:
       context: ./services/order-service
+
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
     networks:
       - backend-network
+
+    restart: unless-stopped
+    init: true
+    cpus: "0.50"
+    mem_limit: 256m
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   inventory-service:
     build:
       context: ./services/inventory-service
+
     networks:
       - backend-network
 
+    restart: unless-stopped
+    init: true
+    cpus: "0.50"
+    mem_limit: 256m
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  postgres:
+    image: postgres:17-alpine
+
+    container_name: order-postgres
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+    networks:
+      - backend-network
+
+    restart: unless-stopped
+    cpus: "1.00"
+    mem_limit: 512m
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  redis:
+    image: redis:7-alpine
+
+    command: redis-server --appendonly yes
+
+    volumes:
+      - redis-data:/data
+
+    networks:
+      - backend-network
+
+    restart: unless-stopped
+    cpus: "0.50"
+    mem_limit: 128m
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
 networks:
   frontend-network:
+
   backend-network:
     internal: true
+
+volumes:
+  postgres-data:
+  redis-data:

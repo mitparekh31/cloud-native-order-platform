@@ -1,40 +1,96 @@
 
+import os
+import psycopg
+from psycopg.rows import dict_row
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 
-orders = []
-next_id = 1
+DB_CONFIG = {
+    "host": os.getenv("DB_HOST", "postgres"),
+    "port": int(os.getenv("DB_PORT", "5432")),
+    "dbname": os.getenv("DB_NAME", "orderdb"),
+    "user": os.getenv("DB_USER", "orderuser"),
+    "password": os.environ["DB_PASSWORD"]
+}
+
+
+def get_db_connection():
+    return psycopg.connect(**DB_CONFIG, row_factory=dict_row)
+
+
+def init_db():
+    with get_db_connection() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS orders (
+                id SERIAL PRIMARY KEY,
+                product VARCHAR(255) NOT NULL,
+                quantity INTEGER NOT NULL DEFAULT 1,
+                status VARCHAR(50) NOT NULL DEFAULT 'created',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+
+init_db()
+
 
 @app.route("/health")
 def health():
-    return jsonify({"status": "healthy", "service": "order-service"})
+    try:
+        with get_db_connection() as conn:
+            conn.execute("SELECT 1")
+
+        return jsonify({
+            "status": "healthy",
+            "service": "order-service",
+            "database": "connected"
+        })
+
+    except psycopg.Error:
+        return jsonify({"status": "unhealthy"}), 503
+
 
 @app.route("/orders", methods=["GET"])
 def get_orders():
-    return jsonify(orders)
+    try:
+        with get_db_connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM orders ORDER BY id DESC"
+            ).fetchall()
+
+        return jsonify(rows)
+
+    except psycopg.Error:
+        return jsonify({"error": "Database error"}), 500
+
 
 @app.route("/orders", methods=["POST"])
 def create_order():
-    global next_id
-
     data = request.get_json(silent=True) or {}
 
-    if not data.get("product"):
+    product = data.get("product")
+    quantity = data.get("quantity", 1)
+
+    if not isinstance(product, str) or not product.strip():
         return jsonify({"error": "Product is required"}), 400
 
-    order = {
-        "id": next_id,
-        "product": data["product"],
-        "quantity": data.get("quantity", 1),
-        "status": "created"
-    }
+    if type(quantity) is not int or quantity < 1:
+        return jsonify({"error": "Quantity must be a positive integer"}), 400
 
-    orders.append(order)
-    next_id += 1
+    try:
+        with get_db_connection() as conn:
+            order = conn.execute(
+                """
+                INSERT INTO orders (product, quantity)
+                VALUES (%s, %s)
+                RETURNING *
+                """,
+                (product.strip(), quantity)
+            ).fetchone()
 
-    return jsonify(order), 201
+        return jsonify(order), 201
 
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000)
-
+    except psycopg.Error:
+        app.logger.exception("Could not create order")
+        return jsonify({"error": "Database error"}), 500

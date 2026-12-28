@@ -1,6 +1,8 @@
 
 import os
 import requests
+import redis
+import json
 from flask import Flask, jsonify, request
 
 app = Flask(__name__)
@@ -13,6 +15,12 @@ ORDER_SERVICE = os.getenv(
 INVENTORY_SERVICE = os.getenv(
     "INVENTORY_SERVICE_URL",
     "http://inventory-service:5002"
+)
+
+cache = redis.Redis(
+    host=os.getenv("REDIS_HOST", "redis"),
+    port=int(os.getenv("REDIS_PORT", "6379")),
+    decode_responses=True
 )
 
 @app.route("/health")
@@ -42,15 +50,33 @@ def orders():
 @app.route("/api/inventory")
 def inventory():
     try:
+        cached_data = cache.get("inventory")
+
+        if cached_data:
+            return jsonify({
+                "source": "redis-cache",
+                "data": json.loads(cached_data)
+            })
+
         response = requests.get(
             f"{INVENTORY_SERVICE}/inventory",
             timeout=5
         )
-        return jsonify(response.json()), response.status_code
+        response.raise_for_status()
 
-    except requests.RequestException:
-        return jsonify({"error": "Inventory service unavailable"}), 503
+        inventory_data = response.json()
 
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000)
+        cache.setex(
+            "inventory",
+            60,
+            json.dumps(inventory_data)
+        )
 
+        return jsonify({
+            "source": "inventory-service",
+            "data": inventory_data
+        })
+
+    except (requests.RequestException, redis.RedisError):
+        app.logger.exception("Inventory request or cache failed")
+        return jsonify({"error": "Inventory service or cache unavailable"}), 503
