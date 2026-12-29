@@ -1,21 +1,92 @@
 
-name: AWS OIDC Authentication Test
+name: Cloud Native Order Platform CI/CD
 
 on:
   push:
     branches:
       - main
 
-  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  aws-authentication:
-    name: Verify AWS OIDC Authentication
+
+  # ----------------------------------
+  # JOB 1: AUTOMATED TESTING
+  # ----------------------------------
+
+  test:
+    name: Test ${{ matrix.service }}
     runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - api-gateway
+          - order-service
+          - inventory-service
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        working-directory: services/${{ matrix.service }}
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-test.txt
+
+      - name: Run pytest
+        working-directory: services/${{ matrix.service }}
+        env:
+          DB_PASSWORD: test-password
+          SKIP_DB_INIT: "true"
+        run: |
+          python -m pytest -v
+
+  # ----------------------------------
+  # JOB 2: BUILD AND PUBLISH IMAGES
+  # ----------------------------------
+
+  build-and-push:
+    name: Build and Push ${{ matrix.image }}
+    runs-on: ubuntu-latest
+
+    needs: test
+
+    # Publish only after a push to main.
+    # Pull requests run tests but do not publish images.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    permissions:
+      contents: read
+      id-token: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: cloud-native-order-platform-api-gateway
+            context: ./services/api-gateway
+
+          - image: cloud-native-order-platform-order-service
+            context: ./services/order-service
+
+          - image: cloud-native-order-platform-inventory-service
+            context: ./services/inventory-service
+
+          - image: cloud-native-order-platform-frontend
+            context: ./services/frontend
 
     steps:
       - name: Checkout repository
@@ -26,9 +97,26 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
           aws-region: ap-south-1
-          role-session-name: GitHubActions
+          role-session-name: GitHubActions-ECR-Publish
 
-      - name: Verify AWS identity
-        run: |
-          echo "Checking AWS identity..."
-          aws sts get-caller-identity
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push image to Docker Hub and ECR
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: |
+            mitparekh31/${{ matrix.image }}:sha-${{ github.sha }}
+            mitparekh31/${{ matrix.image }}:latest
+            105430337473.dkr.ecr.ap-south-1.amazonaws.com/${{ matrix.image }}:sha-${{ github.sha }}
