@@ -32,7 +32,8 @@ def init_db():
         """)
 
 
-init_db()
+if os.getenv("SKIP_DB_INIT", "false").lower() != "true":
+    init_db()
 
 
 @app.route("/health")
